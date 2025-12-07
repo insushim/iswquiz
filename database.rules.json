@@ -1,0 +1,100 @@
+{
+  "rules": {
+    // 실시간 게임 세션
+    "gameSessions": {
+      "$roomId": {
+        // 읽기: 인증된 사용자
+        ".read": "auth != null",
+
+        // 방 기본 정보
+        "info": {
+          ".write": "auth != null && (!data.exists() || data.child('hostId').val() === auth.uid)"
+        },
+
+        // 현재 상태
+        "state": {
+          ".read": "auth != null",
+          ".write": "auth != null && root.child('gameSessions').child($roomId).child('info').child('hostId').val() === auth.uid"
+        },
+
+        // 현재 문제
+        "currentQuestion": {
+          ".read": "auth != null",
+          ".write": "auth != null && root.child('gameSessions').child($roomId).child('info').child('hostId').val() === auth.uid"
+        },
+
+        // 참가자 목록
+        "participants": {
+          "$participantId": {
+            ".read": "auth != null",
+            ".write": "auth != null && (auth.uid === $participantId || root.child('gameSessions').child($roomId).child('info').child('hostId').val() === auth.uid)",
+            ".validate": "newData.hasChildren(['name', 'joinedAt'])"
+          }
+        },
+
+        // 실시간 답변
+        "answers": {
+          "$questionIndex": {
+            "$participantId": {
+              ".read": "auth != null",
+              ".write": "auth != null && auth.uid === $participantId && !data.exists()",
+              ".validate": "newData.hasChildren(['answer', 'timestamp']) && newData.child('timestamp').isNumber()"
+            }
+          }
+        },
+
+        // 실시간 점수
+        "scores": {
+          "$participantId": {
+            ".read": "auth != null",
+            ".write": "auth != null && root.child('gameSessions').child($roomId).child('info').child('hostId').val() === auth.uid"
+          }
+        },
+
+        // 리더보드
+        "leaderboard": {
+          ".read": "auth != null",
+          ".write": "auth != null && root.child('gameSessions').child($roomId).child('info').child('hostId').val() === auth.uid"
+        }
+      }
+    },
+
+    // 사용자 온라인 상태
+    "presence": {
+      "$userId": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.uid === $userId"
+      }
+    },
+
+    // 타이핑 인디케이터 (채팅용)
+    "typing": {
+      "$roomId": {
+        "$userId": {
+          ".read": "auth != null",
+          ".write": "auth != null && auth.uid === $userId"
+        }
+      }
+    },
+
+    // 실시간 알림
+    "notifications": {
+      "$userId": {
+        ".read": "auth != null && auth.uid === $userId",
+        ".write": "auth != null",
+
+        "$notificationId": {
+          ".validate": "newData.hasChildren(['type', 'message', 'createdAt'])"
+        }
+      }
+    },
+
+    // 룸 코드 매핑 (코드로 룸 ID 찾기)
+    "roomCodes": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && (!data.exists() || data.child('hostId').val() === auth.uid)"
+      }
+    }
+  }
+}

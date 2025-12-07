@@ -1,0 +1,179 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 헬퍼 함수들
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isTeacher() {
+      return isAuthenticated() && getUserRole() in ['teacher', 'super_admin'];
+    }
+
+    function isSuperAdmin() {
+      return isAuthenticated() && getUserRole() == 'super_admin';
+    }
+
+    function isStudent() {
+      return isAuthenticated() && getUserRole() == 'student';
+    }
+
+    // 사용자 컬렉션
+    match /users/{userId} {
+      // 본인 또는 관리자만 읽기 가능
+      allow read: if isOwner(userId) || isSuperAdmin();
+
+      // 생성: 인증된 사용자만 본인 문서 생성
+      allow create: if isOwner(userId) &&
+        request.resource.data.keys().hasAll(['email', 'displayName', 'role', 'createdAt']) &&
+        request.resource.data.role in ['student', 'teacher'];
+
+      // 수정: 본인만 (role 변경 불가)
+      allow update: if isOwner(userId) &&
+        (!('role' in request.resource.data) || request.resource.data.role == resource.data.role);
+
+      // 삭제: 관리자만
+      allow delete: if isSuperAdmin();
+
+      // 사용자 통계 서브컬렉션
+      match /stats/{statId} {
+        allow read: if isOwner(userId) || isTeacher();
+        allow write: if false; // Cloud Functions에서만 수정
+      }
+
+      // 게임 기록 서브컬렉션
+      match /gameHistory/{gameId} {
+        allow read: if isOwner(userId) || isTeacher();
+        allow create: if isAuthenticated();
+        allow update, delete: if false;
+      }
+    }
+
+    // 퀴즈 컬렉션
+    match /quizzes/{quizId} {
+      // 읽기: 인증된 사용자
+      allow read: if isAuthenticated();
+
+      // 생성: 교사만
+      allow create: if isTeacher() &&
+        request.resource.data.createdBy == request.auth.uid;
+
+      // 수정: 퀴즈 생성자 또는 관리자
+      allow update: if isAuthenticated() &&
+        (resource.data.createdBy == request.auth.uid || isSuperAdmin());
+
+      // 삭제: 퀴즈 생성자 또는 관리자
+      allow delete: if isAuthenticated() &&
+        (resource.data.createdBy == request.auth.uid || isSuperAdmin());
+
+      // 문제 서브컬렉션
+      match /questions/{questionId} {
+        allow read: if isAuthenticated();
+        allow write: if isTeacher() &&
+          get(/databases/$(database)/documents/quizzes/$(quizId)).data.createdBy == request.auth.uid;
+      }
+    }
+
+    // 퀴즈 방 컬렉션
+    match /rooms/{roomId} {
+      // 읽기: 인증된 사용자
+      allow read: if isAuthenticated();
+
+      // 생성: 교사만
+      allow create: if isTeacher() &&
+        request.resource.data.hostId == request.auth.uid;
+
+      // 수정: 방 호스트만
+      allow update: if isAuthenticated() &&
+        resource.data.hostId == request.auth.uid;
+
+      // 삭제: 방 호스트 또는 관리자
+      allow delete: if isAuthenticated() &&
+        (resource.data.hostId == request.auth.uid || isSuperAdmin());
+
+      // 참가자 서브컬렉션
+      match /participants/{participantId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated() && participantId == request.auth.uid;
+        allow update: if isAuthenticated() &&
+          (participantId == request.auth.uid ||
+           get(/databases/$(database)/documents/rooms/$(roomId)).data.hostId == request.auth.uid);
+        allow delete: if isAuthenticated() &&
+          (participantId == request.auth.uid ||
+           get(/databases/$(database)/documents/rooms/$(roomId)).data.hostId == request.auth.uid);
+      }
+
+      // 답변 서브컬렉션
+      match /answers/{answerId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated() &&
+          request.resource.data.participantId == request.auth.uid;
+        allow update, delete: if false;
+      }
+    }
+
+    // 학급 컬렉션
+    match /classes/{classId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.teacherId == request.auth.uid ||
+         request.auth.uid in resource.data.studentIds ||
+         isSuperAdmin());
+
+      allow create: if isTeacher() &&
+        request.resource.data.teacherId == request.auth.uid;
+
+      allow update: if isAuthenticated() &&
+        resource.data.teacherId == request.auth.uid;
+
+      allow delete: if isAuthenticated() &&
+        (resource.data.teacherId == request.auth.uid || isSuperAdmin());
+    }
+
+    // 업적/배지 컬렉션
+    match /achievements/{achievementId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    // 사용자 업적 컬렉션
+    match /userAchievements/{docId} {
+      allow read: if isAuthenticated() &&
+        resource.data.userId == request.auth.uid;
+      allow write: if false; // Cloud Functions에서만 수정
+    }
+
+    // 리더보드 컬렉션
+    match /leaderboards/{period} {
+      allow read: if isAuthenticated();
+      allow write: if false; // Cloud Functions에서만 수정
+
+      match /rankings/{rankId} {
+        allow read: if isAuthenticated();
+        allow write: if false;
+      }
+    }
+
+    // 시스템 설정 컬렉션
+    match /settings/{settingId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    // 피드백 컬렉션
+    match /feedback/{feedbackId} {
+      allow read: if isSuperAdmin() ||
+        (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if isAuthenticated() &&
+        request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isSuperAdmin();
+    }
+  }
+}
